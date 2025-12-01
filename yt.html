@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simultaneous YouTube Multi-Viewer</title>
+    <style>
+        /* CSS Styles */
+        :root {
+            --bg-color: #121212;
+            --container-bg: #1e1e1e;
+            --text-color: #e0e0e0;
+            --accent-color: #ff0000; /* YouTube Red */
+            --button-hover: #cc0000;
+            --border-color: #333;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        header {
+            margin-bottom: 20px;
+            text-align: center;
+        }
+
+        h1 {
+            font-size: 2rem;
+            margin-bottom: 0.5rem;
+        }
+
+        p.subtitle {
+            color: #aaa;
+            font-size: 0.9rem;
+        }
+
+        /* Input Section */
+        .controls-container {
+            background-color: var(--container-bg);
+            padding: 20px;
+            border-radius: 8px;
+            width: 100%;
+            max-width: 800px;
+            margin-bottom: 30px;
+            border: 1px solid var(--border-color);
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+        }
+
+        label {
+            display: block;
+            margin-bottom: 10px;
+            font-weight: 600;
+        }
+
+        textarea {
+            width: 100%;
+            height: 120px;
+            background-color: #2c2c2c;
+            color: #fff;
+            border: 1px solid var(--border-color);
+            border-radius: 4px;
+            padding: 10px;
+            font-family: monospace;
+            resize: vertical;
+            margin-bottom: 15px;
+        }
+
+        textarea:focus {
+            outline: 2px solid var(--accent-color);
+            border-color: transparent;
+        }
+
+        button {
+            background-color: var(--accent-color);
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            font-size: 1rem;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: background-color 0.2s;
+            width: 100%;
+            font-weight: bold;
+            text-transform: uppercase;
+        }
+
+        button:hover {
+            background-color: var(--button-hover);
+        }
+
+        /* Video Grid Layout */
+        .video-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr); /* 3 Columns */
+            gap: 15px;
+            width: 100%;
+            max-width: 1400px;
+        }
+
+        /* Responsive adjustments for smaller screens */
+        @media (max-width: 1024px) {
+            .video-grid {
+                grid-template-columns: repeat(2, 1fr);
+            }
+        }
+        @media (max-width: 600px) {
+            .video-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .video-wrapper {
+            position: relative;
+            width: 100%;
+            padding-bottom: 56.25%; /* 16:9 Aspect Ratio */
+            background-color: #000;
+            border-radius: 6px;
+            overflow: hidden;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.5);
+        }
+
+        .video-wrapper iframe {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            border: 0;
+        }
+
+        /* Utility classes */
+        .status-msg {
+            margin-top: 10px;
+            font-size: 0.9rem;
+            color: #aaa;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <h1>Simultaneous YouTube Player</h1>
+        <p class="subtitle">Paste links below. Max 9 videos. Videos start muted to allow autoplay.</p>
+    </header>
+
+    <div class="controls-container">
+        <label for="videoLinks">Enter YouTube URLs (One per line):</label>
+        <textarea id="videoLinks" placeholder="https://www.youtube.com/watch?v=...\nhttps://youtu.be/...">
+https://www.youtube.com/watch?v=dQw4w9WgXcQ
+https://www.youtube.com/watch?v=L_jWHffIx5E
+https://www.youtube.com/watch?v=9bZkp7q19f0
+</textarea>
+        <button id="playBtn">Load & Play All</button>
+        <div id="status" class="status-msg"></div>
+    </div>
+
+    <div id="gridContainer" class="video-grid">
+        <!-- Players will be injected here -->
+    </div>
+
+    <!-- 
+      LOAD YOUTUBE API 
+      The actual script src is loaded dynamically in JS, 
+      but standard implementation often puts it here. 
+      We will load it via JS to ensure control.
+    -->
+
+    <script>
+        /**
+         * GLOBAL STATE
+         */
+        let players = []; // Array to hold YT.Player instances
+        let readyPlayersCount = 0; // Counter for synchronization
+        let expectedPlayersCount = 0; // How many videos are we trying to load?
+
+        /**
+         * 1. LOAD YOUTUBE IFRAME API
+         * This creates the script tag programmatically.
+         */
+        const tag = document.createElement('script');
+        tag.src = "https://www.youtube.com/iframe_api";
+        const firstScriptTag = document.getElementsByTagName('script')[0];
+        firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+
+        /**
+         * 2. API READY CALLBACK
+         * Required by YouTube API. Called automatically when API is downloaded.
+         */
+        function onYouTubeIframeAPIReady() {
+            console.log("YouTube API Ready");
+            // We don't start immediately; we wait for user click.
+        }
+
+        /**
+         * 3. HELPER: EXTRACT VIDEO ID
+         * Regex to handle various YouTube URL formats:
+         * - youtube.com/watch?v=ID
+         * - youtu.be/ID
+         * - youtube.com/embed/ID
+         */
+        function getVideoID(url) {
+            const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|\&v=)([^#\&\?]*).*/;
+            const match = url.match(regExp);
+            if (match && match[2].length === 11) {
+                return match[2];
+            } else {
+                return null;
+            }
+        }
+
+        /**
+         * 4. MAIN LOGIC: START PLAYERS
+         */
+        document.getElementById('playBtn').addEventListener('click', () => {
+            const inputVal = document.getElementById('videoLinks').value;
+            const grid = document.getElementById('gridContainer');
+            const statusDiv = document.getElementById('status');
+            
+            // Clear previous state
+            grid.innerHTML = '';
+            players = []; 
+            readyPlayersCount = 0;
+            
+            // Process Input
+            const lines = inputVal.split('\n').map(line => line.trim()).filter(line => line.length > 0);
+            
+            // Constraint: Max 9 videos
+            const videosToLoad = lines.slice(0, 9);
+            expectedPlayersCount = videosToLoad.length;
+
+            if (expectedPlayersCount === 0) {
+                statusDiv.innerText = "Please enter at least one valid link.";
+                return;
+            }
+
+            statusDiv.innerText = `Loading ${expectedPlayersCount} video(s)...`;
+
+            // Create HTML structure and Initialize Players
+            videosToLoad.forEach((url, index) => {
+                const videoId = getVideoID(url);
+
+                if (!videoId) {
+                    console.warn(`Invalid URL skipped: ${url}`);
+                    // Reduce expected count if URL is bad, so synchronization doesn't hang
+                    expectedPlayersCount--;
+                    return;
+                }
+
+                // Create Wrapper and Div for Iframe
+                const wrapper = document.createElement('div');
+                wrapper.className = 'video-wrapper';
+                
+                // The API replaces this div with the iframe
+                const playerDivId = `player-${index}`;
+                const playerDiv = document.createElement('div');
+                playerDiv.id = playerDivId;
+                
+                wrapper.appendChild(playerDiv);
+                grid.appendChild(wrapper);
+
+                // Initialize YouTube Player
+                const player = new YT.Player(playerDivId, {
+                    videoId: videoId,
+                    playerVars: {
+                        'playsinline': 1,
+                        'controls': 1,
+                        'modestbranding': 1
+                    },
+                    events: {
+                        'onReady': onPlayerReady,
+                        'onError': onPlayerError
+                    }
+                });
+
+                players.push(player);
+            });
+            
+            if (expectedPlayersCount === 0) {
+                 statusDiv.innerText = "No valid YouTube IDs found.";
+            }
+        });
+
+        /**
+         * 5. EVENT: ON PLAYER READY
+         * This acts as the synchronizer. We wait for ALL valid players 
+         * to buffer/load before triggering play on all of them.
+         */
+        function onPlayerReady(event) {
+            // Mute is required for programmatic autoplay on most modern browsers
+            event.target.mute();
+            
+            readyPlayersCount++;
+
+            const statusDiv = document.getElementById('status');
+            statusDiv.innerText = `Ready: ${readyPlayersCount} / ${expectedPlayersCount}`;
+
+            // Check if all players are ready
+            if (readyPlayersCount === expectedPlayersCount) {
+                statusDiv.innerText = "All videos ready. Playing now!";
+                playAllVideos();
+            }
+        }
+
+        /**
+         * 6. EVENT: ON PLAYER ERROR
+         * If a video is private/deleted, it won't trigger onReady. 
+         * We must handle this so the other videos still play.
+         */
+        function onPlayerError(event) {
+            console.error("Error loading video", event);
+            // Treat error as "ready" so we don't block the valid videos
+            readyPlayersCount++;
+            
+            const statusDiv = document.getElementById('status');
+            statusDiv.innerText = `Error detected. Waiting: ${readyPlayersCount} / ${expectedPlayersCount}`;
+
+            if (readyPlayersCount === expectedPlayersCount) {
+                playAllVideos();
+            }
+        }
+
+        /**
+         * 7. COMMAND: PLAY ALL
+         * Loops through stored player instances and triggers play.
+         */
+        function playAllVideos() {
+            players.forEach(player => {
+                // Check if the player instance is valid and has a playVideo method
+                if (player && typeof player.playVideo === 'function') {
+                    player.playVideo();
+                }
+            });
+        }
+    </script>
+</body>
+</html>
